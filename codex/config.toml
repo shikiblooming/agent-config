@@ -1,0 +1,33 @@
+# ~/.codex/config.toml のうち、自分で選んだ設定の控え。リンクはしない。
+# アプリが管理するパス、プラグイン、MCP、プロジェクトの信頼設定は含めない。
+
+model_context_window = 872000
+
+sandbox_mode = "workspace-write"
+web_search = "live"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "low"
+approval_policy = "on-request"
+approvals_reviewer = "guardian_subagent"
+
+[desktop]
+conversationDetailMode = "STEPS_COMMANDS"
+ambient-suggestions-enabled = false
+projectlessWorkspaceRoot = "/Users/toshiki/Codex"
+localeOverride = "ja-JP"
+preventSleepWhileRunning = true
+composer-predictions-enabled = false
+show-context-window-usage = true
+composerEnterBehavior = "cmdAlways"
+open-link-in-target-preference = "in-app-browser"
+open-local-url-in-target-preference = "in-app-browser"
+browser-show-full-url = true
+keepRemoteControlAwakeWhilePluggedIn = true
+
+[features]
+local_thread_store_compression = false
+
+[tui]
+screen_reader_detection_done = true
+show_tooltips = false
+auto_recap = false
