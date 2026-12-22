@@ -16,6 +16,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import uuid
 
 DEFAULTS = {
@@ -79,14 +80,18 @@ def preamble(target, args):
 
 def codex_command(binary, args):
     cmd = [binary, "exec", "--json", "--skip-git-repo-check",
-           "-m", args.model,
+           # 会話の再開時は、-C がないと前回のフォルダで作業してしまう
+           "-m", args.model, "-C", args.cwd,
            "-s", "workspace-write" if args.work else "read-only",
            "-c", "model_reasoning_effort=" + json.dumps(args.effort),
            # 承認を求める操作は実行させない。自動承認でサンドボックスの外に出るのを防ぐ
            "-c", 'approval_policy="never"',
-           # MCP、プラグイン、アプリ連携（メールなど）はサンドボックスの外で動く。
+           # MCP、プラグイン、アプリ連携（メールなど）、フックはサンドボックスの外で動く。
            # 読み取り専用などの制限が崩れるので、ユーザー設定ごと読み込まない
            "--ignore-user-config", "--disable", "plugins", "--disable", "apps", "--disable", "computer_use",
+           "--disable", "hooks",
+           "-c", "sandbox_workspace_write.network_access=false",
+           "-c", "sandbox_workspace_write.writable_roots=[]",
            "-c", 'web_search="live"']
     if args.session:
         cmd += ["resume", args.session]
@@ -109,7 +114,9 @@ def claude_command(binary, args, session):
         # 一時フォルダまで禁止すると、成功したコマンドも終了コード 1 になる
         sandbox["filesystem"] = {"denyWrite": [os.path.expanduser("~"), args.cwd]}
         cmd += ["--permission-mode", "dontAsk"]
-    cmd += ["--tools", ",".join(tools), "--settings", json.dumps({"sandbox": sandbox})]
+    # フックはサンドボックスの外で動くため、読み取り専用でもファイルを変更できてしまう
+    settings = {"sandbox": sandbox, "disableAllHooks": True}
+    cmd += ["--tools", ",".join(tools), "--settings", json.dumps(settings)]
     if args.chrome or args.chrome_act:
         cmd.append("--chrome")
         allowed += CHROME_VIEW_TOOLS if args.chrome else [CHROME + "*"]
@@ -122,7 +129,7 @@ def claude_command(binary, args, session):
 
 
 def parse_codex(stdout):
-    session, reply, error = None, None, None
+    session, error, answers, untagged = None, None, [], None
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -132,14 +139,18 @@ def parse_codex(stdout):
         if kind == "thread.started":
             session = event.get("thread_id")
         elif kind == "item.completed" and event.get("item", {}).get("type") == "agent_message":
-            reply = event["item"].get("text")
+            item = event["item"]
+            if item.get("phase") in ("partial_answer", "final_answer"):
+                answers.append(item.get("text") or "")
+            elif not item.get("phase"):
+                untagged = item.get("text")  # phase を出さないモデル。最後のメッセージを回答とみなす
         elif kind == "turn.failed":
             error = (event.get("error") or {}).get("message") or "turn.failed"
         elif kind == "error":
             error = event.get("message") or "error"
         elif kind == "turn.completed":
             error = None  # 途中のエラーから回復して完了した
-    return session, reply, error, []
+    return session, "\n\n".join(answers) or untagged, error, []
 
 
 def parse_claude(stdout):
@@ -149,14 +160,18 @@ def parse_claude(stdout):
         return None, None, "Claude の返答を読み取れません", []
     if isinstance(data, list):
         data = next((d for d in reversed(data) if d.get("type") == "result"), {})
-    reply = data.get("result")
-    error = (reply or data.get("subtype") or "error") if data.get("is_error") else None
+    reply, error = data.get("result"), None
+    if data.get("is_error"):
+        error = reply or "\n".join(data.get("errors") or []) or data.get("subtype") or "error"
+    else:
+        # バックグラウンド作業の後に追加のターンがあると、それまでの回答はこちらに入る
+        reply = "\n\n".join([r for r in (data.get("earlier_results") or []) + [reply] if r])
     denied = sorted({d.get("tool_name", "?") for d in data.get("permission_denials") or []})
     return data.get("session_id"), reply, error, denied
 
 
 def stop(proc):
-    """相手の CLI と、その子プロセスをまとめて止める。"""
+    """相手の CLI と、その子プロセスをまとめて止める。CLI が終了済みでも、残った子プロセスを止める。"""
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(proc.pid, sig)
@@ -166,6 +181,27 @@ def stop(proc):
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
+
+
+def run(cmd, prompt, cwd, timeout):
+    """CLI を実行し、(stdout, stderr, 終了コード) を返す。時間切れなら終了コードは None。
+
+    パイプで受け取ると、別グループに移った孫プロセスがパイプを閉じるまで待たされるため、一時ファイルを使う。
+    """
+    with tempfile.TemporaryFile() as fin, tempfile.TemporaryFile() as fout, tempfile.TemporaryFile() as ferr:
+        fin.write(prompt.encode("utf-8"))
+        fin.seek(0)
+        proc = subprocess.Popen(cmd, cwd=cwd, env=dict(os.environ, **{GUARD: "1"}),
+                                stdin=fin, stdout=fout, stderr=ferr, start_new_session=True)
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            code = None
+        finally:
+            stop(proc)
+        fout.seek(0)
+        ferr.seek(0)
+        return fout.read().decode("utf-8", "replace"), ferr.read().decode("utf-8", "replace"), code
 
 
 def continue_command(args, session):
@@ -218,27 +254,17 @@ def main():
         session = session or str(uuid.uuid4())
         cmd = claude_command(binary, args, session)
 
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    proc = subprocess.Popen(cmd, cwd=args.cwd, env=dict(os.environ, **{GUARD: "1"}),
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            universal_newlines=True, encoding="utf-8", errors="replace", start_new_session=True)
-    timed_out = False
-    try:
-        stdout, stderr = proc.communicate(preamble(args.target, args) + prompt, timeout=args.timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        stop(proc)
-        stdout, stderr = proc.communicate()
-    finally:
-        if proc.poll() is None:
-            stop(proc)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(sig) != signal.SIG_IGN:  # nohup で起動されたときは、無視する設定を保つ
+            signal.signal(sig, lambda num, _: sys.exit(128 + num))
+    stdout, stderr, code = run(cmd, preamble(args.target, args) + prompt, args.cwd, args.timeout)
 
     found, reply, error, denied = (parse_codex if args.target == "codex" else parse_claude)(stdout)
     session = found or session
-    if timed_out:
+    if code is None:
         error = "{} 秒で時間切れになりました。--timeout を延ばすか、依頼を小さく分けてください".format(args.timeout)
-    elif proc.returncode != 0 and not error:
-        error = "終了コード {}".format(proc.returncode)
+    elif code != 0 and not error:
+        error = "終了コード {}".format(code)
     elif not reply and not error:
         error = "返答が空です"
 
@@ -256,7 +282,7 @@ def main():
         print("ask.py: 失敗: " + error, file=sys.stderr)
         if stderr.strip():
             print(stderr.strip()[-1500:], file=sys.stderr)
-        sys.exit(EXIT_TIMEOUT if timed_out else EXIT_FAILED)
+        sys.exit(EXIT_TIMEOUT if code is None else EXIT_FAILED)
 
 
 if __name__ == "__main__":
