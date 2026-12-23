@@ -1,5 +1,5 @@
 #!/bin/sh
-# このリポジトリの指示、設定、スキルを、各エージェントの置き場所にリンクする。
+# このリポジトリの指示、設定、スキルを、Claude Code の置き場所にリンクする。
 # 何度実行してもよい。内容が同じ通常ファイルはリンクに置き換え、内容が違うものは上書きしない。
 set -eu
 root=$(cd "$(dirname "$0")" && pwd -P)
@@ -24,13 +24,11 @@ link() {
 
 link "$root/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
 link "$root/claude/settings.json" "$HOME/.claude/settings.json"
-link "$root/codex/AGENTS.md" "$HOME/.codex/AGENTS.md"
 
 for file in "$root"/skills/*/SKILL.md; do
   [ -f "$file" ] || continue
   dir=$(dirname "$file")
   name=$(basename "$dir")
-  link "$dir" "$HOME/.agents/skills/$name"
   link "$dir" "$HOME/.claude/skills/$name"
 done
 exit $status

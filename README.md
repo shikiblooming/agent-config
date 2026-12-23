@@ -1,6 +1,6 @@
 # agent-config
 
-Claude Code と Codex の指示、設定、自作スキルをまとめて管理するリポジトリ。
+Claude Code の指示、設定、自作スキルをまとめて管理するリポジトリ。
 
 ## 構成と置き場所
 
@@ -8,11 +8,7 @@ Claude Code と Codex の指示、設定、自作スキルをまとめて管理�
 | --- | --- | --- |
 | `claude/CLAUDE.md` | `~/.claude/CLAUDE.md` | リンク |
 | `claude/settings.json` | `~/.claude/settings.json` | リンク |
-| `codex/AGENTS.md` | `~/.codex/AGENTS.md` | リンク |
-| `codex/config.toml` | `~/.codex/config.toml` | 控えのみ。手で写す |
-| `skills/<スキル名>/` | `~/.agents/skills/`（Codex）と `~/.claude/skills/`（Claude Code） | リンク |
-
-`~/.codex/config.toml` は、アプリがこの PC 専用のパスなどを書き込むため、リンクせずに自分で選んだ設定だけを控える。
+| `skills/<スキル名>/` | `~/.claude/skills/` | リンク |
 
 ## 反映
 
