@@ -11,5 +11,14 @@
   "autoContinueAtUsageLimit": false,
   "inputNeededNotifEnabled": true,
   "agentPushNotifEnabled": true,
-  "tui": "fullscreen"
+  "tui": "fullscreen",
+  "dialogExpiry": "never",
+  "respondToBashCommands": false,
+  "wheelScrollAccelerationEnabled": false,
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "feedbackSurveyRate": 0
 }
