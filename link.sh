@@ -23,6 +23,7 @@ link() {
 }
 
 link "$root/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+link "$root/claude/rules/desktop.md" "$HOME/.claude/rules/desktop.md"
 link "$root/claude/settings.json" "$HOME/.claude/settings.json"
 
 for file in "$root"/skills/*/SKILL.md; do
